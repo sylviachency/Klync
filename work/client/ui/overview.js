@@ -666,9 +666,15 @@ function earningsDay(day){
   const tomorrow=new Date(now+32*3600000).toISOString().slice(0,10);
   return day===today?'今天':day===tomorrow?'明天':day.slice(5);
 }
-function earningsOpen(e){
-  if(e.market==='cn')hubOpenChart('ashare',e.symbol,e.name);
-  else hubOpenChart(markets.alpaca||!markets.yahoo?'alpaca':'yahoo',e.symbol,e.name);
+let earningsAlpacaReady=null;
+async function earningsOpen(e){
+  if(e.market==='cn'){hubOpenChart('ashare',e.symbol,e.name);return;}
+  // Alpaca without keys cannot load bars, so fall back to Yahoo when it is enabled.
+  if(earningsAlpacaReady===null){
+    try{earningsAlpacaReady=Boolean((await backendCall({op:'get_settings'}))?.alpaca?.configured);}
+    catch{earningsAlpacaReady=false;}
+  }
+  hubOpenChart(markets.alpaca&&(earningsAlpacaReady||!markets.yahoo)?'alpaca':'yahoo',e.symbol,e.name);
 }
 function earningsRow(e,full){
   const row=hubBtn('',()=>earningsOpen(e),'hc-event hc-earn');
