@@ -1309,11 +1309,106 @@ def execute_script(args, load_bars_fn):
     source = str(args.get("source") or "")
     symbol = str(args.get("symbol") or "")
     period = str(args.get("period") or "1d")
+    check_script_safety(lang, code)
     res = load_bars_fn(source, symbol, period, None, False)
     bars = res.get("bars") or []
     if len(bars) < 5:
         raise ValueError("当前标的 K 线数量不足，无法运行策略")
-    out = run_python(code, bars) if lang == "python" else run_pine(code, bars)
+    out = _run_isolated(lang, code, bars)
     out["barTimestamps"] = [int(b["timestamp"]) for b in bars]
     out["barCount"] = len(bars)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Script isolation
+#
+# Restricted builtins alone are not a sandbox: `().__class__.__base__
+# .__subclasses__()` or generator frames reach the interpreter's globals.
+# Scripts therefore run (1) after a static check that rejects private and
+# introspection attributes, and (2) in a separate process under macOS
+# sandbox-exec with no network, no file writes, no reads of the home folder,
+# a CPU limit and a wall-clock timeout.
+# ---------------------------------------------------------------------------
+
+_BLOCKED_ATTR_PREFIXES = ("_", "gi_", "cr_", "ag_", "f_", "tb_", "co_")
+_PINE_BLOCKED = re.compile(r"__|\.\s*(?:_|gi_|cr_|ag_|f_|tb_|co_)")
+_SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+_CHILD_TIMEOUT = 20
+_CHILD_CPU_SECONDS = 15
+
+
+def check_script_safety(lang, code):
+    if lang == "python":
+        try:
+            tree = ast.parse(code)
+        except SyntaxError as exc:
+            raise ValueError(f"Python 语法错误（第 {exc.lineno or '?'} 行）：{exc.msg}") from None
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                raise ValueError(f"策略脚本不允许 import（第 {node.lineno} 行），可直接使用 math、ta、ctx")
+            if isinstance(node, ast.Attribute) and node.attr.startswith(_BLOCKED_ATTR_PREFIXES):
+                raise ValueError(f"策略脚本不允许访问内部属性 .{node.attr}（第 {node.lineno} 行）")
+            if isinstance(node, ast.Name) and node.id.startswith("__"):
+                raise ValueError(f"策略脚本不允许使用名称 {node.id}（第 {node.lineno} 行）")
+    else:
+        for lineno, line in enumerate(code.splitlines(), 1):
+            if _PINE_BLOCKED.search(_strip_pine_comment(line)):
+                raise ValueError(f"Pine 脚本第 {lineno} 行包含不允许的内部属性访问")
+
+
+def _sandbox_profile():
+    engine_dir = str(Path(__file__).resolve().parent).replace('"', '')
+    home = str(Path.home()).replace('"', '')
+    return ("(version 1)(allow default)(deny network*)(deny file-write*)"
+            '(allow file-write* (literal "/dev/null"))'
+            f'(deny file-read* (subpath "{home}"))'
+            f'(allow file-read* (subpath "{engine_dir}"))')
+
+
+def _run_isolated(lang, code, bars):
+    import subprocess
+    import sys
+    cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--run-isolated"]
+    if os.path.exists(_SANDBOX_EXEC):
+        cmd = [_SANDBOX_EXEC, "-p", _sandbox_profile()] + cmd
+    payload = json.dumps({"lang": lang, "code": code, "bars": bars})
+    try:
+        proc = subprocess.run(cmd, input=payload, capture_output=True, text=True,
+                              timeout=_CHILD_TIMEOUT, cwd="/", env={"PATH": "/usr/bin:/bin"})
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"策略运行超时（{_CHILD_TIMEOUT} 秒），请检查是否有死循环") from None
+    if proc.returncode in (-24, -9):  # SIGXCPU / SIGKILL from the CPU limit
+        raise ValueError(f"策略超出 CPU 时间限制（{_CHILD_CPU_SECONDS} 秒），请检查是否有死循环")
+    try:
+        res = json.loads(proc.stdout or "")
+    except ValueError:
+        raise ValueError("策略运行失败：" + ((proc.stderr or "").strip()[-200:] or f"进程退出码 {proc.returncode}")) from None
+    if not isinstance(res, dict):
+        raise ValueError("策略运行失败：返回格式无效")
+    if "error" in res:
+        raise ValueError(str(res["error"]))
+    return res["result"]
+
+
+def _isolated_main():
+    import sys
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU, (_CHILD_CPU_SECONDS, _CHILD_CPU_SECONDS))
+    except (ImportError, ValueError, OSError):
+        pass
+    try:
+        req = json.loads(sys.stdin.read())
+        lang, code, bars = req["lang"], req["code"], req["bars"]
+        check_script_safety(lang, code)
+        out = run_python(code, bars) if lang == "python" else run_pine(code, bars)
+        sys.stdout.write(json.dumps({"result": out}))
+    except Exception as exc:
+        sys.stdout.write(json.dumps({"error": str(exc) or type(exc).__name__}))
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--run-isolated"]:
+        _isolated_main()

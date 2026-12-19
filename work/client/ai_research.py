@@ -297,7 +297,7 @@ def get_plugin_status():
     pdir, is_override = _active_plugin_dir()
     mf = _read_json(pdir / "manifest.json")
     skills = list_skills()
-    tdir = pdir / "tools"
+    tdir = _bundled_dir() / "tools"  # tools always run from the bundled copy
     tools = sorted(p.stem for p in tdir.glob("*.py")) if tdir.is_dir() else []
     return {
         "repo": UPSTREAM_REPO,
@@ -347,7 +347,10 @@ def update_plugin():
         if item.get("type") != "blob":
             continue
         p = str(item.get("path") or "")
-        if p in ALLOW_EXACT or (p.startswith("skills/") and p.endswith(".md")) or (p.startswith("tools/") and p.endswith(".py")):
+        # Only prompt text is taken from upstream. Executable tools/*.py always
+        # come from the copy bundled (and reviewed) with this app build: an
+        # unpinned download of code that the app then runs is a supply-chain risk.
+        if p in ALLOW_EXACT or (p.startswith("skills/") and p.endswith(".md")):
             blobs.append((p, str(item.get("sha") or "")))
     if not blobs:
         raise FeedError("上游仓库未找到 skills/ 或 tools/ 文件")
@@ -428,7 +431,9 @@ def rollback_plugin():
 # =========================================================================
 
 def _run_py_tool(tool_name, cli_args, timeout=22):
-    pdir, _ = _active_plugin_dir()
+    if not re.fullmatch(r"[a-z0-9_]{1,40}", str(tool_name)):
+        raise FeedError("工具名称无效")
+    pdir = _bundled_dir()  # never execute code from the downloaded override dir
     script = pdir / "tools" / f"{tool_name}.py"
     if not script.is_file():
         raise FeedError(f"工具 {tool_name}.py 不存在")

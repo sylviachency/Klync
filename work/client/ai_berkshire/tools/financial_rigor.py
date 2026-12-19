@@ -317,7 +317,8 @@ def exact_calc(expr: str):
 
     # Safe evaluation: only allow numbers and arithmetic
     allowed = set("0123456789.+-*/() eE")
-    if not all(c in allowed for c in expr.replace(" ", "")):
+    compact = expr.replace(" ", "")
+    if not all(c in allowed for c in compact) or "**" in compact or len(compact) > 160:
         print(f"  ❌ 不安全的表达式: {expr}")
         return None
 
