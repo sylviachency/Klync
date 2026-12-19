@@ -11,10 +11,11 @@ const hubModules={
   yieldCurve:{name:'美国国债收益率',render:bondCard,defaults:{size:2,curve:true}},
   fx:{name:'参考汇率',render:forexCard,defaults:{size:2,pairs:Object.keys(hubPairs)}},
   calendar:{name:'财经日历',render:calendarCard,defaults:{size:2,limit:5,mode:'next'}},
+  earnings:{name:'财报日历',render:earningsCard,defaults:{size:2,limit:5,market:'all'}},
   watch:{name:'我的自选',render:watchCard,defaults:{size:4,group:'all',limit:6,sort:0}},
   positions:{name:'本地持仓',render:portfolioCard,defaults:{size:2,allocation:true,details:true}}
 };
-const defaultHubOrder=['quotes','chart','fed','ranks','yieldCurve','fx','calendar'];
+const defaultHubOrder=['quotes','chart','fed','ranks','yieldCurve','fx','calendar','earnings'];
 let hubLayout=null,hubDraft=null;
 const hubCurrent=()=>hubDraft||hubLayout;
 // Original single-card workspaces use the type name as their ID. Additional
@@ -48,12 +49,13 @@ function normalizeHubLayout(raw){
       if(typeof v===typeof cfg[key]&&typeof v!=='object')cfg[key]=v;
     }
     if(!hubSizes.includes(cfg.size))cfg.size=def.defaults.size;
-    const limits={calendar:[3,5,8],ranks:[3,6,10],watchRanks:[3,6,10],watch:[3,6,10,15]};
+    const limits={calendar:[3,5,8],earnings:[3,5,8],ranks:[3,6,10],watchRanks:[3,6,10],watch:[3,6,10,15]};
     if(limits[id]&&!limits[id].includes(cfg.limit))cfg.limit=def.defaults.limit;
     if(id==='watch'&&![0,1,-1].includes(cfg.sort))cfg.sort=0;
     if(id==='chart'&&![30,60,90].includes(cfg.days))cfg.days=90;
     if(id==='fed'&&![3,5,10].includes(cfg.years))cfg.years=5;
     if(id==='calendar'&&!['next','past'].includes(cfg.mode))cfg.mode='next';
+    if(id==='earnings'&&!Object.keys(earningsMarkets).includes(cfg.market))cfg.market='all';
     // Older layouts saved scope 'watch' on ranks. Keep that slot as the market board.
     if(id==='ranks'&&!Object.keys(hubMarketGroups).includes(cfg.scope))cfg.scope='cn';
     if(id==='watchRanks'&&!Object.keys(hubWatchGroups).includes(cfg.scope))cfg.scope='watch';
@@ -118,7 +120,7 @@ function finishHubEdit(save){
   if(!hubDraft)return false;
   if(save){
     if(saveBlocked){notify('本机配置不可用，暂时无法保存布局');return false;}
-    calendarViews.clear();
+    calendarViews.clear();earningsViews.clear();
     hubLayout=normalizeHubLayout(hubDraft);
     workspace.hubLayout=structuredClone(hubLayout);
     delete workspace.hubPins;
@@ -297,7 +299,8 @@ const hubLibrary=[
   ['fed','宏观','目标区间、上次调整与利率历史'],
   ['yieldCurve','宏观','不同期限的收益率与前日对比'],
   ['fx','宏观','选择要查看的参考货币对'],
-  ['calendar','宏观','即将发布的美国经济数据与历史结果']
+  ['calendar','宏观','即将发布的美国经济数据与历史结果'],
+  ['earnings','个股','美股与 A 股即将发布的财报，自选优先']
 ];
 function hubThumbnail(kind){
   const thumb=hubEl('hc-thumb');
@@ -329,7 +332,7 @@ function hubThumbnail(kind){
   }else{
     for(const i of [0,1,2]){
       const y=9+18*i;
-      if(kind==='calendar')s+=rect(8,y,29,9,blue)+rect(53,y+2,120-i*20,5);
+      if(kind==='calendar'||kind==='earnings')s+=rect(8,y,29,9,blue)+rect(53,y+2,120-i*20,5);
       else{
         s+=rect(8,y,42-i*4,6)+rect(148,y,42,6,'var(--ink-secondary)');
         if(kind==='watch')s+=path('M74 '+(y+4)+'l11 -4 8 5 9 -7 11 5 13 -6',i===1?down:up);
@@ -406,6 +409,9 @@ function hubSettings(key,config=structuredClone(hubConfig(key))){
       break;
     case 'calendar':
       select('mode','默认显示',{next:'即将发布',past:'历史数据'});
+      count('limit','显示条数',[3,5,8],'条');break;
+    case 'earnings':
+      select('market','默认市场',earningsMarkets);
       count('limit','显示条数',[3,5,8],'条');break;
     case 'watch':{
       const groups={all:'全部自选',...watchGroupChoices(),loose:'未分组'};

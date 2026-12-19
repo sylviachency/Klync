@@ -46,7 +46,7 @@ const tap=t=>{
   assert.match(labels(),/美联储政策利率.*0.25%.*0.50%/);
   assert.match(labels(),/更新失败/);
   assert.doesNotMatch(labels(),/快讯|预测|持仓市值/);
-  assert.deepEqual([...requests].sort(),['calendar','fed','fx','movers','snapshot','yieldCurve']);
+  assert.deepEqual([...requests].sort(),['calendar','earnings','fed','fx','movers','snapshot','yieldCurve']);
   assert.equal(history.length,0);
   assert.match(root.querySelector('[data-card=ranks]').textContent,/涨幅榜.*跌幅榜/);
   tap('全球指数');await pause(35);

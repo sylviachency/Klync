@@ -4,13 +4,13 @@
 let hubOpen=false, hubData={}, hubBusy=false;
 let hubTimer=0;
 const hubPending=new Set(), hubFailed=new Set(), hubBoards=new Map();
-const hubSources=['fed','yieldCurve','fx','calendar'];
+const hubSources=['fed','yieldCurve','fx','calendar','earnings'];
 const hubMarketGroups={cn:'沪深 A 股',us:'美股',crypto:'加密现货'};
 const hubWatchGroups={watch:'全部自选',...hubMarketGroups};
 const hubBoardSource={cn:'ashare',us:'alpaca',crypto:'binance'};
 const hubBoardErrors=new Map(),hubBoardAttempts=new Map();
 let hubPulse=0;
-const calendarViews=new Map();
+const calendarViews=new Map(),earningsViews=new Map();
 const hubEl=(cls,text)=>element('div',text,cls);
 const hubBtn=(text,fn,cls='hub-btn')=>button(text,fn,cls);
 function hubChip(label,selected,fn){
@@ -313,7 +313,7 @@ function openMarketHub(force=false){
     $('market-hub').scrollTop=0;
     hubOpen=true;
     resetHubView();
-    calendarViews.clear();
+    calendarViews.clear();earningsViews.clear();
     hubPulse=setInterval(()=>{
       if(!hubOpen||hubDraft||$('panel').open||document.hidden||hubInteracting())return;
       for(const id of hubIds('ranks'))fetchBoard(hubConfig(id).scope);
@@ -641,6 +641,88 @@ function calendarAll(past){
   }
   if(!month)list.append(hubEl('mh-note',past?'暂无历史记录':'暂无后续日程，请稍后刷新'));
   body.append(tabs,list);
+}
+/* ---------- 财报日历：美股 Nasdaq（Zacks），A 股东方财富业绩预约披露 ---------- */
+const earningsMarkets={all:'全部',us:'美股',cn:'A 股'};
+const earningsSessions={bmo:'盘前',amc:'盘后'};
+function earningsWatchKeys(){
+  const keys=new Set();
+  for(const a of workspace.watch||[]){
+    const kind=markets[a.source]?.kind||a.source,sym=String(a.symbol||'').toUpperCase();
+    if(['ashare','sina','tencent'].includes(kind)){const m=sym.match(/(\d{6})$/);if(m)keys.add('cn:'+m[1]);}
+    else keys.add('us:'+sym.replace('-','.'));
+  }
+  return keys;
+}
+function earningsItems(market){
+  const watch=earningsWatchKeys(),today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  return (hubData.earnings?.items||[])
+    .filter(e=>e.date>=today&&(market==='all'||e.market===market))
+    .map(e=>({...e,watched:watch.has(e.market+':'+e.symbol)}));
+}
+function earningsDay(day){
+  const now=Date.now();
+  const today=new Date(now+8*3600000).toISOString().slice(0,10);
+  const tomorrow=new Date(now+32*3600000).toISOString().slice(0,10);
+  return day===today?'今天':day===tomorrow?'明天':day.slice(5);
+}
+function earningsOpen(e){
+  if(e.market==='cn')hubOpenChart('ashare',e.symbol,e.name);
+  else hubOpenChart(markets.alpaca||!markets.yahoo?'alpaca':'yahoo',e.symbol,e.name);
+}
+function earningsRow(e,full){
+  const row=hubBtn('',()=>earningsOpen(e),'hc-event hc-earn');
+  const date=element('time',earningsDay(e.date)+(e.session?' '+earningsSessions[e.session]:''));
+  date.dateTime=e.date;
+  const label=e.market==='cn'?(e.name||e.symbol):e.symbol;
+  const name=element('span',(e.watched?'★ ':'')+label,'hc-event-name');
+  if(e.watched)row.classList.add('is-watched');
+  const sub=e.market==='cn'?e.report+(e.changed?' · 已改期':''):
+    (full?e.name:'')+(e.eps?(full?' · ':'')+'EPS 预期 '+e.eps:'');
+  row.title=e.date+' · '+(e.market==='cn'?e.symbol+' '+e.name+' '+e.report+'（预约披露日）':
+    e.symbol+' '+e.name+(e.quarter?' · 财季 '+e.quarter:'')+(e.eps?' · EPS 预期 '+e.eps:''));
+  row.append(date,name);
+  if(sub)row.append(element('small',sub,'hc-event-result'));
+  row.append(element('span','›','hc-chevron'));
+  return row;
+}
+function earningsAll(market){
+  const body=openPanel('财报日历');
+  const tabs=hubEl('hub-pill-group hc-library-head'),list=hubEl('hc-full-calendar');
+  for(const [id,label] of Object.entries(earningsMarkets))tabs.append(hubChip(label,market===id,()=>earningsAll(id)));
+  let day='';
+  const items=earningsItems(market).sort((a,b)=>a.date.localeCompare(b.date)||(b.watched-a.watched)||((b.cap||0)-(a.cap||0)));
+  for(const e of items){
+    if(e.date!==day){day=e.date;list.append(element('h3',earningsDay(day)+' · '+day));}
+    list.append(earningsRow(e,true));
+  }
+  if(!day)list.append(hubEl('mh-note','暂无即将发布的财报'+(market!=='us'?'。A 股年报预约日通常在 12 月底至 1 月公布':'')));
+  body.append(tabs,list,hubEl('mh-note','美股：Nasdaq / Zacks 日程，每日按市值取前 60 家，盘前盘后以公司公告为准。'+
+    'A 股：东方财富业绩预约披露，公司可能改期。★ 为自选标的。'));
+}
+function earningsCard(config,id){
+  const current=(!hubDraft&&earningsViews.get(id))||config.market;
+  const tabs=hubEl('hub-pill-group');
+  for(const [mode,label] of Object.entries(earningsMarkets)){
+    tabs.append(hubChip(label,current===mode,()=>{earningsViews.set(id,mode);renderMarketHub();}));
+  }
+  const card=hubCard('财报日历',tabs),list=hubEl('mh-calendar');
+  // Watched names first, then by date and size, so the limit keeps what matters.
+  const all=earningsItems(current);
+  const rows=[...all.filter(e=>e.watched),...all.filter(e=>!e.watched)].slice(0,config.limit)
+    .sort((a,b)=>a.date.localeCompare(b.date)||(b.watched-a.watched)||((b.cap||0)-(a.cap||0)));
+  for(const e of rows)list.append(earningsRow(e,false));
+  const data=hubData.earnings;
+  if(!rows.length)list.append(hubEl('mh-note',hubPending.has('earnings')?'正在获取财报日程…':
+    hubFailed.has('earnings')&&!data?'财报日程获取失败':'暂无即将发布的财报'));
+  const foot=hubEl('hub-card-head');
+  const offline=data?.offline?.length||hubFailed.has('earnings');
+  foot.append(hubEl('mh-note',hubPending.has('earnings')?'更新中':
+    offline?(data?.offline?.join('、')||'日程')+' 更新失败':'Nasdaq · 东方财富'));
+  if(offline&&!hubPending.has('earnings'))foot.append(hubBtn('重试',()=>loadMarketHub(true,['earnings']),'hub-link-btn'));
+  foot.append(hubBtn('全部 ›',()=>earningsAll(current),'hub-link-btn'));
+  card.append(list,foot);
+  return card;
 }
 function calendarCard(config,id){
   const current=(!hubDraft&&calendarViews.get(id))||config.mode;

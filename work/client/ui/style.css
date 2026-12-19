@@ -894,6 +894,9 @@ aside#watch{
 }
 .watch-pos-tag:hover{background:rgba(139,92,246,.28)}
 .market-tag{font-size:10px;line-height:1.25;color:var(--muted)}
+.watch-earn-tag{margin-left:6px;padding:0 4px;border-radius:4px;background:var(--tint);color:var(--ink-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.watch-earn-tag.is-soon{color:var(--accent);font-weight:600}
+.hc-earn.is-watched .hc-event-name{color:var(--accent)}
 .watch-select .right{
   display:flex;flex-direction:column;align-items:flex-end;gap:2.5px;
   font-variant-numeric:tabular-nums;

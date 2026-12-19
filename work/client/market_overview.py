@@ -1,5 +1,6 @@
 """Aggregated market overview feed for Klync Market Hub (local requests, TTL-cached)."""
 import market_calendar
+import market_earnings
 import market_macro
 import math
 import json
@@ -545,6 +546,8 @@ def get_overview(args, *, board_cache_dir=None):
         if not isinstance(name,str) or name not in BOARD_ROUTES:
             raise FeedError("未知排行市场")
         return {"movers":_board(name,force,board_cache_dir)}
+    if only == "earnings":
+        return {"earnings": _cached("earnings", 3600, market_earnings.upcoming, force)}
     if only == "release":
         with _LOCK:
             schedule = _CACHE.get('calendar')

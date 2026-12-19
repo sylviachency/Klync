@@ -29,6 +29,7 @@ for name in ('market_calendar.py','calendar_schedule.csv'):
     shutil.copyfile(src/name, backend/name)
 shutil.copyfile(src/'market_macro.py', backend/'market_macro.py')
 shutil.copyfile(src/'market_overview.py', backend/'market_overview.py')
+shutil.copyfile(src/'market_earnings.py', backend/'market_earnings.py')
 shutil.copyfile(src/'ai_research.py', backend/'ai_research.py')
 shutil.copyfile(src/'strategy_engine.py', backend/'strategy_engine.py')
 berk_src = src / 'ai_berkshire'

@@ -27,6 +27,7 @@ from feeds import (
     normalize_crypto_symbol, normalize_forex_symbol, normalize_metal_symbol, supports_chart_period,
 )
 import ai_research
+import market_earnings
 import market_overview
 import strategy_engine
 
@@ -608,6 +609,36 @@ def _batch_quotes(args):
     for offset in range(0, len(raw_items), chunk_size):
         quotes.update(_quote_chunk(raw_items[offset:offset + chunk_size], custom_items, prefs, crypto_mode))
     return {"quotes": quotes, "fxRates": _get_fx_rates(), "ts": int(time.time() * 1000)}
+
+
+_EARNINGS_US_KINDS = {"alpaca"}
+_EARNINGS_CN_KINDS = {"ashare", "sina", "tencent"}
+
+
+def _earnings_dates(args):
+    """Next earnings date for watchlist stocks. Only US and A-share sources are looked up."""
+    raw_items = args.get("items")
+    if not isinstance(raw_items, list):
+        raise ValueError("自选列表格式无效")
+    reg = load_custom_registry()
+    custom_items = reg.get("items") if isinstance(reg.get("items"), dict) else {}
+    entries = []
+    for raw in raw_items[:market_earnings.MAX_SYMBOLS]:
+        if not isinstance(raw, dict):
+            continue
+        key, source, symbol = raw.get("key"), raw.get("source"), raw.get("symbol")
+        if not all(isinstance(v, str) and 0 < len(v) <= 80 for v in (key, source, symbol)):
+            continue
+        item = custom_items.get(source)
+        kind = item.get("kind") if isinstance(item, dict) else source
+        sym = symbol.strip().upper()
+        if kind in _EARNINGS_US_KINDS or (kind == "yahoo" and re.fullmatch(r"[A-Z]{1,5}(?:[.-][A-Z])?", sym)):
+            entries.append((key, "us", sym.replace("-", ".")))
+        elif kind in _EARNINGS_CN_KINDS and re.fullmatch(r"(?:SH|SZ|BJ)?\d{6}", sym):
+            if sym in ("SH000001", "SZ399001", "SZ399006", "SH000300", "SH000688"):
+                continue  # indices have no earnings
+            entries.append((key, "cn", sym))
+    return market_earnings.for_symbols(entries)
 
 
 def _finite_quote_number(value, default=None):
@@ -1712,6 +1743,8 @@ def request(args):
         return paper.request(args)
     if op == "batch_quotes":
         return _batch_quotes(args)
+    if op == "earnings_dates":
+        return _earnings_dates(args)
     if op == "ashare_timeshare":
         return _fetch_ashare_timeshare(args.get("symbol") or "")
     if op == "market_overview":

@@ -542,6 +542,34 @@ function clearWatchDropMarks(){
   }
 }
 
+// 自选财报日：美股来自 Nasdaq/Zacks，A 股来自东方财富业绩预约披露。只显示 45 天内即将发布的。
+const earningsBook=new Map();
+let earningsSig='',earningsAt=0,earningsBusy=false;
+function watchEarningsTag(asset){
+  const e=earningsBook.get(assetKey(asset));
+  if(!e?.date||e.published)return null;
+  const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+  const days=Math.round((Date.parse(e.date)-Date.parse(today))/86400000);
+  if(!(days>=0&&days<=45))return null;
+  const text=days===0?'今日财报':days===1?'明日财报':'财报 '+e.date.slice(5);
+  const tag=element('span',text+(e.estimated?'?':''),'watch-earn-tag'+(days<=7?' is-soon':''));
+  tag.title=e.market==='cn'?e.date+' 预约披露'+(e.report?' '+e.report:'')+(e.changed?'（已改期）':'')+' · 东方财富':
+    e.date+(e.estimated?' · Zacks 按历史规律估算，公司确认后可能变动':' · 公司已确认')+' · Nasdaq';
+  return tag;
+}
+function refreshWatchEarnings(){
+  const items=(workspace.watch||[]).slice(0,60).map(a=>({key:assetKey(a),source:a.source,symbol:a.symbol}));
+  const sig=items.map(i=>i.key).sort().join('|');
+  if(earningsBusy||!sig||(sig===earningsSig&&Date.now()-earningsAt<6*3600000))return;
+  earningsBusy=true;earningsSig=sig;
+  backendCall({op:'earnings_dates',items}).then(res=>{
+    earningsBook.clear();
+    for(const [k,v] of Object.entries(res.items||{}))if(v&&typeof v.date==='string')earningsBook.set(k,v);
+    earningsAt=Date.now();
+    renderWatch();
+  }).catch(()=>{earningsAt=Date.now()-6*3600000+600000;}).finally(()=>{earningsBusy=false;});
+}
+
 function buildWatchRow(asset, sectionGroupId, draggable){
   const key=assetKey(asset);
   const cname=assetDisplayName(asset);
@@ -561,7 +589,10 @@ function buildWatchRow(asset, sectionGroupId, draggable){
     pb.onclick=e=>{e.stopPropagation();openPositionEditor(asset);};
     head.append(pb);
   }
-  left.append(head,element('span',venueNames[asset.source]||asset.source,'market-tag'));
+  const venueTag=element('span',venueNames[asset.source]||asset.source,'market-tag');
+  const earnTag=watchEarningsTag(asset);
+  if(earnTag)venueTag.append(earnTag);
+  left.append(head,venueTag);
   const right=element('div',undefined,'right');
   right.dataset.quote=key;
   paintQuote(right,asset);
@@ -606,6 +637,7 @@ function buildWatchRow(asset, sectionGroupId, draggable){
 
 function renderWatch(){
   if(typeof syncWatchStreams==='function' && watchStreamSig)syncWatchStreams();
+  refreshWatchEarnings();
   $('layout').classList.toggle('no-list',!workspace.sidebar);
   $('watch').hidden=!workspace.sidebar;
   $('list-toggle').setAttribute('aria-pressed',String(workspace.sidebar));
